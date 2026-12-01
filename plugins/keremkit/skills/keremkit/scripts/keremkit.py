@@ -53,7 +53,7 @@ import sys
 import unicodedata
 from datetime import date
 
-KIT_VERSION = "2.5.0"
+KIT_VERSION = "2.6.0"
 POINTER = os.path.join(os.path.expanduser("~"), ".keremkit.json")
 DEFAULT_HOME = os.path.join(os.path.expanduser("~"), "Documents", "KeremKit")
 CATALOG_COLS = ["id", "type", "category", "name", "local_name", "summary", "folder", "search"]
@@ -105,7 +105,8 @@ DEFAULT_PREFS = {
     "cutting": {"preset": None, "repeats": None, "silence": "auto", "overrides": {}, "intermediate_codec": "h264", "crf": 18, "x264_preset": "veryfast"},
     "sfx": {"enabled": None, "rules": [], "level_db": -18, "min_gap_s": 0.4, "max_per_10s": 6},
     "render": {"mode": None, "format": None, "output_folder": None, "naming": "{project}_{format}_v{nnn}"},
-    "verification": {"screenshots": "on_request", "economic_thumb_width": 480, "motion_max_frames": 6},
+    "verification": {"screenshots": "on_request",   # on_request | free - may Claude look at pictures
+                      "economic_thumb_width": 480, "motion_max_frames": 6},
     "style_versioning": {"mode": None, "rules": []},
     "learning": {"ask_after_edit": True},
     "organize": {
@@ -135,7 +136,7 @@ DEFAULT_PREFS = {
     "design_import": {"preview": None},
     "library": {"preview_repair": None, "ask_parts": "ask"},   # ask_parts: ask | always | never
     "presets": {"root": "<User Presets>/KeremKit", "save_method": None},   # save_method: user | screen | ask
-    "design": {"plan": "big", "preview": None},   # preview: always | ask | off - storyboard before AE (storyboard.md)
+    "design": {"plan": "big", "preview": None, "ai_check": "warn"},   # preview: always | ask | off - storyboard before AE (storyboard.md)
     "logos": {"confirm": "ask"},            # ask | off - add logos of named brands without asking
     "assets": {"allow_attribution": False},  # also list free items that need a credit (CC BY)
     "download": {
@@ -810,6 +811,8 @@ def cmd_save_check(a):
     for p in a.items or []:
         if not os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(p)), "LOGIC.md")):
             print(f"TODO\tLOGIC.md missing next to {p} (library-save.md section 5b)")
+        if not os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(p)), "still.png")):
+            print(f"TODO\tstill.png (the finished state) missing next to {p} (previews.md 'The finished still')")
 
 
 def cmd_add_many(a):
@@ -1258,6 +1261,7 @@ TASKS = {
     "premiere": ("safety", "premiere", "render"),
     "download": ("download",),
     "library": ("safety", "design", "kit"),
+    "preview": ("design",),
     "kit": ("kit",),
 }
 TASK_READ = {
@@ -1267,12 +1271,15 @@ TASK_READ = {
     "edit": "the style (style-get), references/transcript.md then references/cutting.md",
     "cut": "references/cutting.md", "subtitles": "references/subtitles.md", "premiere": "references/premiere.md",
     "download": "references/downloads.md", "library": "references/library-save.md / library-use.md",
+    "preview": "references/storyboard.md",
     "kit": "learning/skill-change-requests.md format: references/token-budget.md §5",
 }
 TASK_GATE = {
     "ae-design": "qc.py ae-postcheck <export.json> [--samples --style --bounds] - no FAIL before 'done'",
     "ae-build": "qc.py ae-postcheck <export.json> [--samples --style --bounds] - no FAIL before 'done'",
     "sfx": "sfx.py filter before listening/importing; qc.py ae-postcheck catches leftovers",
+    "preview": "storyboard.py build without ERR, storyboard.py verify <html> = OK; then the user looks, not Claude",
+    "library": "keremkit.py save-check: no TODO left (LOGIC.md, still.png)",
     "edit": "qc.py check <render> only if the user asked for a render; otherwise the review checklist (qc.md)",
 }
 
@@ -1303,6 +1310,40 @@ GOLDEN_ALL = (
 )
 GOLDEN_SUGGEST = ("GOLDEN 5 suggestions: pick library items by name/summary meaning only (`find`), list only direct "
                   "matches, never pad the list, previews are for showing the user, not for choosing",)
+
+
+GOLDEN_DESIGN = (
+    "GOLDEN 6 real things: where an icon, logo, app or file symbol belongs, never a flat square / circle / shape "
+    "(postcheck FAIL PLACEHOLDER_SHAPE / PLACEHOLDER_IMAGE); designer pass + default-AI-look list per scene: "
+    "references/design-review.md",
+)
+TEMPLATE_LINE = ("TEMPLATE the HTML preview is the locked storyboard template: write scenes.json only (storyboard.py vocab), "
+                 "`storyboard.py build`, `verify` = OK; no hand-written HTML / CSS / JS, no other player, no extra fields - "
+                 "unless the user's own words in this request ask to leave the template")
+PREVIEW_WORDS = re.compile(r"önizleme|onizleme|ön izleme|preview|storyboard|animatic|\bhtml\b", re.I)
+# the user's words that let Claude look at pictures in this job
+LOOK_WORDS = re.compile(
+    r"ekran görüntü\w*|ekran goruntu\w*|screen ?shots?|\bss\s+(?:al|çek|cek)\w*|görsel\w*\s+(?:bak|incele)\w*|"
+    r"gorsel\w*\s+(?:bak|incele)\w*|kare\w*\s+(?:bak|incele)\w*|ekrana\s+bak\w*|gözünle|gozunle|"
+    r"look at (?:the |your |its )?(?:frames?|pictures?|images?|render|result|screen)|take a look", re.I)
+FREE_WORDS = re.compile(
+    r"kafana göre\w*(?:\s+takıl\w*)?|kafana gore\w*(?:\s+takil\w*)?|serbestsin|serbest (?:takıl|çalış|bırak)\w*|"
+    r"doğaçlama\s+(?:git|yap|takıl|çalış)\w*|dogaclama\s+(?:git|yap|takil|calis)\w*|istediğin gibi (?:yap|takıl)\w*|"
+    r"free ?style|do (?:it )?your own thing|go wild|you have free rein", re.I)
+NEGATION = re.compile(
+    r"\w(?:ma|me)(?:yın|yin|yınız|yiniz|sın|sin|dan|den|yacak\w*|yecek\w*|z)?\b|\w(?:mıyor|miyor|muyor|müyor)\w*|"
+    r"\w(?:madıkça|medikçe|madikca|medikce)\b|yasak|\byok\b|\basla\b|gerek yok|don'?t|do not|\bnever\b|\bwithout\b|\bno\b|\bnot\b", re.I)
+
+
+def look_permission(text):
+    """The user's own words that allow looking at pictures: ("look"|"free", words) or None. A negated clause never counts."""
+    for part in re.split(r"[\n;,.!?]+", text or ""):
+        for kind, rx in (("look", LOOK_WORDS), ("free", FREE_WORDS)):
+            m = rx.search(part)
+            # negation is looked for in the whole clause; the noun "doğaçlama" itself is not one
+            if m and not NEGATION.search(re.sub(r"do[ğg]a[çc]lama", "", part, flags=re.I)):
+                return kind, " ".join(m.group(0).split())
+    return None
 
 
 def split_request(text):
@@ -1356,6 +1397,18 @@ def cmd_preflight(a):
     if req and req.startswith("@") and os.path.isfile(req[1:]):
         with open(req[1:], encoding="utf-8") as f:
             req = f.read()
+    if a.task in ("ae-design", "ae-build", "preview", "library"):
+        out += list(GOLDEN_DESIGN)
+    if a.task == "preview" or (req and PREVIEW_WORDS.search(req)):
+        out.append(TEMPLATE_LINE)
+    look = look_permission(req)
+    if (prefs.get("verification") or {}).get("screenshots") == "free":
+        out.append("LOOK allowed (verification.screenshots=free) - still the fewest pictures (verification.md)")
+    elif look:
+        out.append(f"LOOK allowed for this job only - the user's words: \"{look[1]}\" (verification.md level 1)")
+    else:
+        out.append("LOOK forbidden - no screenshot, no rendered frame, contact sheet, preview or still may be opened by "
+                   "Claude; numbers only. Pictures are made for the user (verification.md)")
     if req:
         items = split_request(req)
         out.append(f"REQUEST {len(items)} items - do these, only these:")

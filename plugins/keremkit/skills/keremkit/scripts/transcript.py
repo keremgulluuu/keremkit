@@ -21,6 +21,9 @@
            those spots into its own wav. Transcribe every wav alone, fill "text"/"words", then:
   retakes  bursts.json [--into repeats.json]
            a burst whose end repeats the start of the next burst is a retake (the later take is kept)
+  merge-wordless W.json wordless.json -o out.json
+           put re-transcribed wordless spans back: fill "words" [{"word","start","end"}] of a span (times as in its wav,
+           or "absolute": true), then merge; spans without words are left out
   wordless W.json --media FILE [--min 0.6] [--wav-dir DIR] [-o wordless.json]
            speech-level audio that no word covers (a take Whisper left wordless): report it before cutting,
            transcribe each wav alone. Run it on the source, and on the cut file with that file's words.
@@ -499,6 +502,43 @@ def cmd_wordless(a):
           + (" -> report every span to the user before cutting; transcribe the wavs alone" if found else ""))
 
 
+def cmd_merge_wordless(a):
+    data, spans = load(a.words), load(a.spans).get("spans") or []
+    added = []
+    for sp in spans:
+        ws = [w for w in sp.get("words") or [] if isinstance(w, dict) and text_of(w) and w.get("start") is not None]
+        off = 0.0 if sp.get("absolute") else float(sp.get("offset", sp["start"]))
+        if not ws:
+            continue
+        new = [dict(w, start=round(float(w["start"]) + off, 3), end=round(float(w.get("end", w["start"])) + off, 3)) for w in ws]
+        out = [w for w in new if w["end"] < sp["start"] - 0.5 or w["start"] > sp["end"] + 0.5]
+        if out:
+            sys.exit(f"ERROR: span {sp.get('id')} ({mmss(sp['start'])}-{mmss(sp['end'])}): word '{text_of(out[0])}' lands at "
+                     f"{out[0]['start']}s, outside it - are the times absolute? (\"absolute\": true)")
+        added.append(new)
+    have = [(w["start"], w.get("end", w["start"])) for w in words_of(data) if w.get("start") is not None]
+    n = 0
+    for new in added:
+        # a word the file already has at that time stays; only the missing ones are added
+        new = [w for w in new if not any(s < (w["start"] + w["end"]) / 2 < e for s, e in have)]
+        if not new:
+            continue
+        n += len(new)
+        if isinstance(data, dict) and data.get("segments"):
+            data["segments"].append({"start": new[0]["start"], "end": new[-1]["end"],
+                                     "text": " ".join(text_of(w) for w in new), "words": new})
+        else:
+            words_of(data).extend(new)
+        print(f"ADD\t{mmss(new[0]['start'])}-{mmss(new[-1]['end'])}\t\"{' '.join(text_of(w) for w in new)[:80]}\"")
+    if isinstance(data, dict) and data.get("segments"):
+        data["segments"].sort(key=lambda s: s.get("start") or ((s.get("words") or [{}])[0].get("start") or 0))
+    else:
+        words_of(data).sort(key=lambda w: w.get("start") or 0)
+    with open(a.output, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    print(f"OK added={n} words from {len(added)} of {len(spans)} spans -> {a.output}")
+
+
 def _toks(text):
     return [t for t in (fold(x) for x in (text or "").split()) if t]
 
@@ -595,10 +635,12 @@ def cmd_accept(a):
     ids = {int(x) for x in (a.ids or "").split(",") if x.strip()}
     rej = {int(x) for x in (a.reject or "").split(",") if x.strip()}
     for r in data["removals"]:
-        if r["id"] in ids:
-            r["apply"] = True
-        if r["id"] in rej:
-            r["apply"] = False
+        if r["id"] in ids | rej:
+            r["apply"] = r["id"] not in rej
+            print(f"{'REJECT' if r['id'] in rej else 'ACCEPT'}\t{r['id']}\t{mmss(r['src_in'])}-{mmss(r['src_out'])}\t"
+                  f"\"{str(r.get('removed') or '')[:70]}\"")
+    for x in sorted((ids | rej) - {r["id"] for r in data["removals"]}):
+        print(f"WARN\tid {x} is not in the file")
     with open(a.file, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     print(f"OK apply={sum(r['apply'] for r in data['removals'])} of {len(data['removals'])}")
@@ -656,6 +698,10 @@ def main():
     wl.add_argument("--rel-db", type=float, default=-10.0)
     wl.add_argument("--wav-dir", help="cut each span into its own wav for re-transcription")
     wl.add_argument("-o", "--output")
+    mw = sp.add_parser("merge-wordless")
+    mw.add_argument("words")
+    mw.add_argument("spans", help="wordless.json with the spans' words filled in")
+    mw.add_argument("-o", "--output", required=True)
     rt = sp.add_parser("retakes")
     rt.add_argument("manifest")
     rt.add_argument("--into", help="add the hidden retakes to this repeats.json (for cutlist.py build --remove)")
@@ -667,7 +713,8 @@ def main():
     rm.add_argument("--into", required=True, help="removals file (created if missing; repeats.json works)")
     a = ap.parse_args()
     {"words": cmd_words, "review": cmd_review, "fix": cmd_fix, "repeats": cmd_repeats, "accept": cmd_accept,
-     "bursts": cmd_bursts, "retakes": cmd_retakes, "remove": cmd_remove, "wordless": cmd_wordless}[a.cmd](a)
+     "bursts": cmd_bursts, "retakes": cmd_retakes, "remove": cmd_remove, "wordless": cmd_wordless,
+     "merge-wordless": cmd_merge_wordless}[a.cmd](a)
 
 
 if __name__ == "__main__":

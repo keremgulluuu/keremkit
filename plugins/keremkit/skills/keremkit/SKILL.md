@@ -22,8 +22,8 @@ Makes Claude edit in After Effects and Premiere Pro like a disciplined editor wh
 Folders: settings/ (preferences.json, null = never asked), library/ (CATALOG.tsv - search it, never read it whole), styles/, assets/, learning/, tools/, extensions/, models/ (`references/setup.md` §1).
 
 - Find it with `python <this skill's folder>/scripts/keremkit.py where`; then use `<home>/tools/` ("tools/x.py" below). `NOT_SET_UP` or first request: `references/setup.md`.
-- **Remember the locations:** with persistent memory, save the output of `keremkit.py where --all` once as ONE memory "KeremKit locations"; update that memory when a location changes, never add a second. Later sessions confirm it with a plain `where`.
-- **Tools version:** once per session run `keremkit.py version` (this skill is `KeremKit 2.5.0`). If it differs, say so in one line; update the tools only when the user asks.
+- **Remember the locations:** with persistent memory, save `keremkit.py where --all` once as ONE memory "KeremKit locations" and keep it updated; later sessions confirm it with a plain `where`.
+- **Tools version:** once per session run `keremkit.py version` (this skill is `KeremKit 2.6.0`). If it differs, say so in one line; update the tools only when the user asks.
 - **Tools:** keremkit.py, transcript.py, cutlist.py, subtitles.py, editplan.py, audio.py, sfx.py, qc.py, techniques.py, tokens.py, presets.py, videoref.py, previews.py, storyboard.py, assets.py, digest.py, prproj.py, download.py, prbatch.py. They are plain Python (standard library) plus ffmpeg; on Windows the command may be `py`.
 
 ## No edit templates - the user's styles decide
@@ -36,10 +36,10 @@ Never edit, repackage or re-version this skill or `KeremKit/tools/`. Techniques 
 
 ## Gates: preflight first, postcheck last
 
-- **Preflight:** the first tool call of every build, edit or SFX job is `keremkit.py preflight <task> [--style SLUG] --request "<the user's words>"` (tasks: ae-design, ae-build, sfx, edit, cut, subtitles, premiere, download, library). Its output - golden rules, the request as numbered items, named functions resolved to ids, banned files, custom_rules, prefs, style tokens, the gate - is the checklist; it beats memory.
+- **Preflight:** the first tool call of every build, edit or SFX job is `keremkit.py preflight <task> [--style SLUG] --request "<the user's words>"` (tasks: ae-design, ae-build, preview, sfx, edit, cut, subtitles, premiere, download, library). Its output - golden rules, the request as numbered items, named functions resolved to ids, banned files, custom_rules, prefs, style tokens, the gate - is the checklist; it beats memory.
 - **Request first:** no edit before the request is split into items. A named function / technique / library item = exactly that one, its steps verbatim; nothing outside the request; an unclear word -> that function's own definition, else ask. The final reply lists each item done / not done.
 - **Order when instructions meet:** explicit instruction in this request > the user's hand fixes > the named style > library defaults > Claude's choice. A real conflict with no instruction is asked, never resolved silently.
-- **Postcheck:** an AE build is done only when `qc.py ae-postcheck` shows no FAIL: keys on an element's own transform, a layer without a colour label, precomp-in-precomp, heavy effects outside `HVY_`, banned SFX (`references/qc.md`). SFX files are chosen only from `sfx.py filter` output.
+- **Postcheck:** an AE build is done only when `qc.py ae-postcheck` shows no FAIL: keys on an element's own transform, a layer without a colour label, precomp-in-precomp, heavy effects outside `HVY_`, a flat shape as an icon, banned SFX (`references/qc.md`). SFX files are chosen only from `sfx.py filter` output.
 - **Cloning a reference** = from scratch, measured frame to frame, exact font (`references/video-reference.md` §5).
 
 ## Preferences - remember everything, ask once
@@ -52,9 +52,9 @@ Never edit, repackage or re-version this skill or `KeremKit/tools/`. Techniques 
 ## Token rules (always on)
 
 1. **Estimate first.** Before every operation, say the expected cost in one line: `Tahmini token: az / orta / çok` (in the user's language), with a total for a multi-step plan. Classes and typical costs: `references/token-budget.md`.
-2. **No screenshots by default.** Verify with numbers (`references/verification.md`); previews and contact sheets are for the user.
+2. **Never look at pictures unasked.** No screenshots, no opening of frames, sheets, previews, stills or renders; numbers only. Allowed only when the user asks to look or gives a free hand - preflight's `LOOK` line decides (`references/verification.md`).
 3. **AE / Premiere the cheap way** (`references/token-budget.md` §2-3): AE ops in one `batch.run` (names: grep `ae-ops.md`); Premiere over ~5 calls → `prbatch.py`, writes one at a time.
-4. **Preview before building:** a multi-scene design is shown as a storyboard first (`references/storyboard.md`, `design.preview`).
+4. **Preview before building** (`design.preview`): "önizleme / preview / HTML" = the locked `storyboard.py` template, never own HTML unless the user's words ask to leave it; library elements appear as their `still.png` (`references/storyboard.md`).
 5. **Heavy work runs locally** (Whisper, transcript.py, cutlist.py, subtitles.py, ffmpeg). Read their short results, never media or raw JSON.
 6. **Search, don't read:** `keremkit.py find <words>` before designing, downloading or analysing; one reference at a time; resume from the project map (`references/project-map.md`).
 6b. **One feedback round = one session;** generated ops go to a file, never inline (`references/token-budget.md` §4).
@@ -63,7 +63,7 @@ Never edit, repackage or re-version this skill or `KeremKit/tools/`. Techniques 
 
 ## After every task (always)
 
-1. Append to `learning/token-notes.md`: what was expensive, what saved tokens, and proposals. Write it plainly and completely, without asking; mistakes included.
+1. Append to `learning/token-notes.md`: what was expensive, what saved tokens, proposals, mistakes - without asking.
 2. Write the session report `learning/sessions/<date>-<topic>.md` (done, files, decisions, open items, how to continue). Give the user its path in one line.
 3. A new problem solved → one entry in `learning/known-issues.md`.
 4. Project work → update its map and log (`references/project-map.md`). A bulk update → give the user the review checklist: comp + time + what to look at (`references/qc.md`).
@@ -72,7 +72,7 @@ Formats: `references/token-budget.md` section 5.
 
 ## Safety: checkpoints, saves, stop rules
 
-- **Checkpoints:** before anything hard to undo, save a numbered copy `<Project>_v###.aep`, at most one per task. Small edits need none.
+- **Checkpoints:** before anything hard to undo, a numbered copy `<Project>_v###.aep`, at most one per task.
 - **Never reduce or rebuild in the user's own file.** `project.reduce` runs only on a `keremkit.py save-prep` copy. Premiere work runs on a `safe-copy` of the .prproj.
 - **Saves are proven on disk:** `keremkit.py stat` / `save-check`. `saved:true` alone is not proof. Create folders first.
 - **Stop rule:** an answer that contradicts the expected state (no file after a save, wrong `project.file`, undo that changed nothing, a recovery lock) stops all host calls. Rescue-save to `library/_work/`, `stat` the user's files, report in 2-3 lines and ask.
@@ -93,7 +93,7 @@ ASCII `PREFIX_PascalName[_01]` inside AE (comps `SCN_ PRE_ LIB_`, layers `TXT_ U
 | A reference video to learn from or clone | `references/video-reference.md` |
 | Subtitles; sound effects; audio clean-up, music | `references/subtitles.md`; `references/sound-effects.md`; `references/audio.md` |
 | Free elements (photo, video, vector/.ai, icon, logo, 3D, Lottie, font, sound) | `references/assets.md` |
-| A design with several parts; copying a look | `references/design-plan.md`; `references/design-import.md` |
+| A design with several parts; quality floor; copying a look | `references/design-plan.md`; `references/design-review.md`; `references/design-import.md` |
 | Scene / transition preview before building | `references/storyboard.md` |
 | Effect presets (.ffx); techniques, "what can you do with ...?" | `references/presets.md`; `references/techniques.md` |
 | More formats (9:16, 1:1...); chapters, titles, export | `references/formats.md`; `references/publish.md` |
@@ -105,7 +105,7 @@ ASCII `PREFIX_PascalName[_01]` inside AE (comps `SCN_ PRE_ LIB_`, layers `TXT_ U
 | Premiere Pro (XML, MCP, MOGRT, .prproj) | `references/premiere.md` |
 | Downloading a video, Premiere fix, 4K + repair | `references/downloads.md` |
 | Saving to the library / a pack; placing a saved item | `references/library-save.md`, `references/library-pack.md`; `references/library-use.md` |
-| Previews; the user asks to look / screenshot | `references/previews.md`; `references/verification.md` |
+| Previews, finished stills; may Claude look | `references/previews.md`; `references/verification.md` |
 | Project structure, safe areas, motion, render | `references/standards.md` |
 | Something failed | `references/troubleshooting.md` |
 

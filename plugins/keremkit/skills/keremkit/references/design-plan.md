@@ -18,7 +18,7 @@ A design with several parts needs one spacing system, not values picked per elem
 
 ## 0c. Where the subject is (video under the design)
 
-Elements must not sit on the person or product in the footage unless the plan says so. For each beat, measure the subject box from one or two frames of the footage (`ffmpeg -ss T -frames:v 1` at thumb size; face/body bounds in comp pixels) and keep them in the plan as `subject.json` = `[{"t": seconds, "box": [left, top, right, bottom]}]`. Place elements in the free zones; when an element covers the subject on purpose, write "covers subject on purpose" next to it. After the build, `qc.py ae-postcheck --bounds b.json --subject subject.json` WARNs on every element that covers more than 25 % of its box with the subject.
+Elements must not sit on the person or product in the footage unless the plan says so. For each beat, get the subject box in comp pixels without looking (the project's earlier `subject.json`, the style's framing, a detector on this machine that prints a box); none of them -> ask the user in one line which side is free. Opening a frame for it needs `LOOK allowed` (`verification.md`). Keep them in the plan as `subject.json` = `[{"t": seconds, "box": [left, top, right, bottom]}]`. Place elements in the free zones; when an element covers the subject on purpose, write "covers subject on purpose" next to it. After the build, `qc.py ae-postcheck --bounds b.json --subject subject.json` WARNs on every element that covers more than 25 % of its box with the subject.
 
 ## 1. Split the request into parts
 
@@ -60,7 +60,11 @@ In the user's language, one line per part, Claude's recommendation first:
 
 ## 4b. Storyboard preview (optional)
 
-Plan answered, 2+ scenes or a transition, `design.preview` not `off` (null -> ask once): write the scenes as `scenes.json` and show the HTML player before any AE call (`storyboard.md`). The approved scene list is then the build plan.
+Plan answered, 2+ scenes or a transition, `design.preview` not `off` (null -> ask once): write the scenes as `scenes.json` and show the HTML player before any AE call - always the locked template (`storyboard.md` 0), library parts as their finished stills. The approved scene list is then the build plan.
+
+## 4c. Designer pass
+
+Each scene goes through `design-review.md` before the build (plan) and after it (numbers).
 
 ## 5. Build
 

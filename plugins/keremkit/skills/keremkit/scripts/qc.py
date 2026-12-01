@@ -12,10 +12,11 @@
          measured gate before an AE build is called done (references/qc.md "AE postcheck"):
          FAIL banned SFX in the project, heavy effects outside HVY_ comps (optimize.mode on),
               keys on an element's own transform incl. opacity (only NULL_/CTRL_/ADJ_/CAM_/LGT_ may be keyed),
-              layer colour label None, comp nesting deeper than --max-depth (insides of LIB_ comps are free);
+              layer colour label None, comp nesting deeper than --max-depth (insides of LIB_ comps are free),
+              PLACEHOLDER_SHAPE / PLACEHOLDER_IMAGE: a flat colour shape where an icon / logo belongs;
          WARN HVY_ comp fps != optimize.heavy_fps, label != organize.labels for its prefix, parent that is not
               a NULL_/CTRL_ rig, sampled colours far from the palette, overlaps / gaps below the minimum /
-              too close to the edge, an element covering the subject box (SUBJ.json = [{"t","box":[l,t,r,b]}]).
+              too close to the edge, AI_GLYPH / AI_LAYOUT (design.ai_check), an element covering the subject box (SUBJ.json = [{"t","box":[l,t,r,b]}]).
          EXPORT = ae_project_export_json(outPath=...). S.json = [{"layer","rgb":[r,g,b] 0-1 or 0-255}],
          B.json = [{"layer","left","top","width","height"} or {"layer","box":[l,t,r,b]}] at the rest frame.
 """
@@ -36,6 +37,65 @@ RIG_PREFIX = ("NULL_", "CTRL_", "ADJ_", "CAM_", "LGT_")
 OWN_TRANSFORM = {"ADBE Position", "ADBE Position_0", "ADBE Position_1", "ADBE Position_2", "ADBE Scale",
                  "ADBE Rotate Z", "ADBE Rotate X", "ADBE Rotate Y", "ADBE Orientation", "ADBE Anchor Point",
                  "ADBE Opacity"}
+
+
+# a flat shape under one of these names stands where a real icon / logo belongs (design-review.md 3)
+ICON_NAME = re.compile(r"(?:^|_)(ICN|ICON|LOGO|APP)(?=_|\d|$)|(?:Icon|Logo)(?=[A-Z_\d]|$)")
+BACKING = re.compile(r"plate|matte|mask|shadow|glow|back|base|tile|bg|ring|stroke|gradient|texture|overlay|highlight", re.I)
+AI_GLYPH = re.compile("\u2014|\\s\u2013\\s|\u2192|\u2728|\U0001F680")
+
+
+def groups_in(g):
+    """Every property group below (and including) g."""
+    if isinstance(g, dict):
+        yield g
+        for x in g.get("groups") or []:
+            yield from groups_in(x)
+
+
+def flat_shape(L):
+    """A shape layer that is one rectangle / ellipse with at most one plain fill and no effect."""
+    kinds = [g.get("matchName") or "" for g in groups_in(L.get("contentsGroup")) if g.get("enabled", True)]
+    paths = [k for k in kinds if k.startswith("ADBE Vector Shape - ")]
+    paint = [k for k in kinds if k.startswith("ADBE Vector Graphic - ")]
+    fx = (L.get("effectsGroup") or {}).get("groups") or []
+    return len(paths) == 1 and paths[0].endswith(("- Rect", "- Ellipse")) and not fx \
+        and all(k == "ADBE Vector Graphic - Fill" for k in paint) and len(paint) <= 1
+
+
+def pill(L):
+    """A shape layer with a rectangle rounded to (nearly) half its height."""
+    for g in groups_in(L.get("contentsGroup")):
+        if g.get("matchName") == "ADBE Vector Shape - Rect":
+            v = {p.get("matchName"): p.get("value") for p in g.get("properties") or []}
+            size, r = v.get("ADBE Vector Rect Size"), v.get("ADBE Vector Rect Roundness")
+            if isinstance(size, list) and isinstance(r, (int, float)) and size[1] and size[0] > size[1] \
+                    and r >= 0.4 * size[1]:
+                return True
+    return False
+
+
+def flat_picture(path):
+    """A small picture that is only a plain filled box / circle (alone or on a plain ground): no drawing inside."""
+    if not shutil.which("ffmpeg"):
+        return False
+    n = 64
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", f"scale={n}:{n}:flags=neighbor,format=rgba",
+                        "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True)
+    b = r.stdout
+    if r.returncode or len(b) < n * n * 4:
+        return False
+    seen = {}
+    for i in range(0, n * n * 4, 4):
+        if b[i + 3] > 128:
+            seen.setdefault((b[i] >> 4, b[i + 1] >> 4, b[i + 2] >> 4), []).append((i // 4 % n, i // 4 // n))
+    total = sum(len(v) for v in seen.values())
+    main = [v for v in seen.values() if total and len(v) >= 0.02 * total]
+    if not main or len(main) > 3 or len(seen) >= 12:
+        return False
+    top = min(main, key=len)                    # the smallest area = what is drawn on the ground (or the only colour)
+    xs, ys = [x for x, _ in top], [y for _, y in top]
+    return len(top) >= 0.75 * (max(xs) - min(xs) + 1) * (max(ys) - min(ys) + 1)
 
 
 def run(args):
@@ -297,6 +357,48 @@ def cmd_postcheck(a):
             p = by_idx.get(L.get("parentIndex")) if L.get("parentIndex") else None
             if p is not None and not str(p.get("name", "")).startswith(("NULL_", "CTRL_")):
                 warns.append(f"PARENT {comps[c].get('name')} / {L.get('name')} -> parent '{p.get('name')}' is not a NULL_/CTRL_ rig")
+
+    # 8. a flat shape where an icon / logo belongs (FAIL)
+    for c in sorted(scope):
+        for L in comps[c].get("layers") or []:
+            n = str(L.get("name", ""))
+            if n.startswith(RIG_PREFIX) or not ICON_NAME.search(n) or BACKING.search(n) or L.get("enabled", True) is False:
+                continue
+            src = by_id.get(L.get("sourceId")) or {}
+            if (L.get("type") == "ShapeLayer" and flat_shape(L)) or \
+                    (src.get("type") == "FootageItem" and src.get("sourceKind") == "solid"):
+                fails.append(f"PLACEHOLDER_SHAPE {comps[c].get('name')} / {n} is one flat shape -> a real icon / logo "
+                             "(library, assets.py, the app's own files) or a detailed drawing; none found = tell the user")
+    for i in items:
+        f = (i or {}).get("file") or ""
+        if i.get("type") == "FootageItem" and i.get("id") in used and f.lower().endswith((".png", ".jpg", ".jpeg")) \
+                and 0 < (i.get("width") or 0) <= 600 and 0 < (i.get("height") or 0) <= 600 \
+                and not BACKING.search(os.path.basename(f)) and os.path.isfile(f) and flat_picture(f):
+            fails.append(f"PLACEHOLDER_IMAGE {os.path.basename(f)} is only a plain filled shape -> a real icon / logo / picture")
+
+    # 9. default AI look in texts and layouts (WARN; design.ai_check off = not checked)
+    if (prefs.get("design") or {}).get("ai_check", "warn") != "off":
+        lib = reach([c for c, v in comps.items() if str(v.get("name", "")).startswith("LIB_")])
+        for c in sorted(scope - lib):
+            lays = [L for L in comps[c].get("layers") or [] if L.get("enabled", True)]
+            for L in lays:
+                m = AI_GLYPH.search(str(L.get("text") or "")) if L.get("type") == "TextLayer" else None
+                if m:
+                    warns.append(f"AI_GLYPH {comps[c].get('name')} / {L.get('name')} has '{m.group(0).strip()}' (design-review.md 2)")
+
+            def pos(L):
+                v = next((p.get("value") for p in (L.get("transformGroup") or {}).get("properties") or []
+                          if p.get("matchName") == "ADBE Position"), None)
+                return v if isinstance(v, list) else None
+            for P in (x for x in lays if x.get("type") == "ShapeLayer" and pill(x)):
+                near = [L for L in lays if L.get("type") == "TextLayer" and L.get("parentIndex") == P.get("parentIndex")
+                        and pos(L) and (L.get("inPoint") or 0) < (P.get("outPoint") or 0)
+                        and (P.get("inPoint") or 0) < (L.get("outPoint") or 0)]
+                xs, ys = [pos(L)[0] for L in near], sorted({round(pos(L)[1]) for L in near})
+                if len(near) >= 3 and len(ys) >= 3 and max(xs) - min(xs) <= 0.1 * float(comps[c].get("width") or 1920):
+                    warns.append(f"AI_LAYOUT {comps[c].get('name')}: {len(near)} stacked texts + pill '{P.get('name')}' "
+                                 "= the landing-page pattern (design-review.md 2)")
+                    break
 
     # 3. sampled colours vs palette
     if a.samples:

@@ -113,7 +113,7 @@ def test_save_check_reminds_logic(tmp_path, kk):
     out = k(kk, "save-check", tmp_path / "work.aep", "--items", item).stdout
     assert "TODO\tLOGIC.md missing" in out
     (item.parent / "LOGIC.md").write_text("# logic", encoding="utf-8")
-    assert "TODO" not in k(kk, "save-check", tmp_path / "work.aep", "--items", item).stdout
+    assert "TODO	LOGIC.md" not in k(kk, "save-check", tmp_path / "work.aep", "--items", item).stdout
 
 
 def test_prbatch_refuses_rerun_and_cleans_keys(tmp_path):

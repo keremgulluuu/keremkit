@@ -18,6 +18,28 @@ Per item: 1 AE call, 2 when animated. Each preview is checked (`OK` / `BLANK`); 
 - `BLANK` = every frame empty: wrong comp, hidden layers, missing footage - tell the user rather than saving an empty preview.
 - One item by hand: `previews.py probe-times`, `ae_render_frame` with those `times`, `previews.py pick` + `previews.py sheet`.
 
+## The finished still (`still.png`)
+
+Every library item also gets **one** PNG of its finished state: the element after its animations have ended, alpha kept, cropped to its visible part. The HTML preview (`storyboard.md` 2b) puts this picture where the element will be.
+
+**When** is it finished - in this order:
+1. The moment **all** keyframe animations of the comp (nested comps included) have ended and the element is still on screen.
+2. No such moment (a slow move or a loop never stops, parts leave while others arrive): the moment **most** keyframe animations have ended.
+3. No keyframes to read (text animators, expressions): the settled frame measured from the preview's own frames.
+
+A moment after the exit animation never wins: properties resting at opacity / scale 0 do not count, and of the candidates the first that shows at least 60 % of the fullest one is taken.
+
+**How** - part of the normal preview run, at most one extra AE call per item:
+1. AE: `ae_project_export_json(outPath=<home>/library/_work/export.json)` on the work copy (a file; it is not read into the chat. A timeout on a big project: wait for the file).
+2. `previews.py queue <ID> ... --export <home>/library/_work/export.json` -> a `KEYS` line per item (how many animations, when finished, `all` / `most`) and one more `ae_render_frame` call (folder `s/`).
+3. Make the calls, then `previews.py auto <run>` -> `STILL <ID> 812x340 at 2.4s (keys-all)`; `meta.json` gets `still`, `still_time`, `still_basis`, `still_size`, `still_box` (the crop in comp pixels).
+
+Without `--export` the still comes from the probe frames (no extra call). By hand: `previews.py still-time EXPORT.json --comp LIB_...`, render those times, `previews.py still <ID> FRAME.png ...`.
+
+- Glass / adjustment items: `--map` with the `TMP_PREVIEW_` comp, as for the preview (the still then shows the ground too).
+- `save-check` prints `TODO still.png missing` until it exists. Updating an item = a new still.
+- Older items: `previews.py stills --brief` counts them. Make a missing still when a preview needs that item (same steps on a `safe-copy`), or for all of them when the user asks.
+
 ## Repairing old previews
 
 Older versions saved some previews blank (black, empty or fully transparent; usually under 20 KB, often the very same image for many items).

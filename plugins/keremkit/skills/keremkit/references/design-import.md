@@ -25,12 +25,12 @@ If the user points at part of a reference ("only the top poster", "ignore the ex
 
 ## From an image
 
-1. Look at the image once. Write the tokens file by hand in the same schema `tokens.py` produces (see `assets/tokens.example.json`); mark guessed values with `"est": true`. Name colors by role (`bg`, `ink`, `accent`...).
+1. Look at the image once (the user handed it over as input, `verification.md`). Write the tokens file by hand in the same schema `tokens.py` produces (see `assets/tokens.example.json`); mark guessed values with `"est": true`. Name colors by role (`bg`, `ink`, `accent`...).
 2. Fonts: name the closest family you recognise and say it is a guess; `font.list` shows what is installed. Offer the user the chance to name the real font.
-3. **HTML preview step** - preference `design_import.preview` (`ask` | `always` | `never` | `auto`; null -> ask once):
+3. **HTML preview step** (the locked storyboard template, `storyboard.md` 0 - no own page) - preference `design_import.preview` (`ask` | `always` | `never` | `auto`; null -> ask once):
    > Should I first rebuild this as a quick HTML preview so you can confirm colors, fonts and spacing before I build it in After Effects? It's more accurate for complex designs and costs a little more up front.
    - `auto`: preview only when the design has many elements or layout relationships (grids, cards, multi-part posters) or fonts are uncertain; skip it for a single text style, a color theme or one simple element.
-   - The preview is a single self-contained HTML file built only from the tokens. The user looks at it; Claude does not need to view it. Corrections go into the tokens, then the preview is regenerated, then `tokens.py preview.html` re-extracts exact values.
+   - The preview is a one-scene `scenes.json` whose `tokens` are the tokens file's colours and fonts, built with `storyboard.py build`. The user looks at it; Claude does not. Corrections go into the tokens file, then the preview is built again.
 4. Continue with "Confirm" below.
 
 ## Confirm (always, one compact message)

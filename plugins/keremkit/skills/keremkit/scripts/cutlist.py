@@ -311,13 +311,19 @@ def load_removals(path, include_uncertain=False):
 
 
 def cmd_build(a):
-    words = load_words(a.words)
+    if not a.words and not a.audio_only:
+        sys.exit("ERROR: --words is needed (or --audio-only to cut silences without a transcript)")
+    if a.audio_only and (a.silence == "off" or a.drop_wordless):
+        sys.exit("ERROR: --audio-only keeps every sounding part: no --silence off, no --drop-wordless")
+    words = load_words(a.words) if not a.audio_only else []
     p = dict(PRESETS[a.preset])
     for k in ("pad_before", "pad_after", "max_pause"):
         if getattr(a, k) is not None:
             p[k] = getattr(a, k)
     dur, fps, has_v, has_a = probe(a.media)
-    dur = a.duration or dur or (words[-1][1] + p["pad_after"])
+    dur = a.duration or dur or (words[-1][1] + p["pad_after"] if words else None)
+    if not dur:
+        sys.exit("ERROR: cannot read the duration of the media (--duration)")
     fps = a.fps or fps
     word_iv = [[s, e] for s, e, _ in words]
 
@@ -327,7 +333,14 @@ def cmd_build(a):
         if silences is None and a.silence == "on":
             sys.exit("ERROR: silence detection needs ffmpeg with an audio stream")
     mode = "words only"
-    if silences == []:
+    if a.audio_only:
+        if silences is None:
+            sys.exit("ERROR: --audio-only needs ffmpeg and an audio stream")
+        raw = [[max(0.0, x - p["pad_before"]), min(dur, y + p["pad_after"])]
+               for x, y in subtract([[0.0, dur]], [(x, min(y, dur)) for x, y in silences])]
+        mode = f"audio only (silence < {noise:.0f} dB)" if silences else "audio only (no pauses below the threshold)"
+        silences = None
+    elif silences == []:
         mode = "words only (audio has no pauses below the threshold)"
         silences = None
     loud, inside = [], 0
@@ -351,7 +364,7 @@ def cmd_build(a):
             speech = sorted(speech + [[x, y] for x, y, _ in loud])
         raw = [[x - p["pad_before"], y + p["pad_after"]] for x, y in speech]
         mode = f"audio+words (silence < {noise:.0f} dB)"
-    else:
+    elif not a.audio_only:
         raw = [[s - p["pad_before"], e + p["pad_after"]] for s, e in word_iv]
     merged = []
     for iv in sorted(raw):
@@ -373,7 +386,7 @@ def cmd_build(a):
     cl = {"kk": "cutlist", "version": 2, "media": os.path.abspath(a.media), "duration": round(dur, 4),
           "fps": fps, "has_video": has_v, "has_audio": has_a,
           "params": dict(p, preset=a.preset, silence=mode, noise_db=noise),
-          "words_file": os.path.abspath(a.words), "removals": [list(r) for r in removals],
+          "words_file": os.path.abspath(a.words) if a.words else None, "removals": [list(r) for r in removals],
           "segments": [{"src_in": x, "src_out": y} for x, y in segs]}
     save(a.output, cl)
     cl = load(a.output)
@@ -812,7 +825,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
     b = sp.add_parser("build")
-    b.add_argument("--words", required=True)
+    b.add_argument("--words")
+    b.add_argument("--audio-only", action="store_true", help="cut silences without a transcript (no words file)")
     b.add_argument("--media", required=True)
     b.add_argument("--preset", choices=list(PRESETS), default="normal")
     for k in ("pad-before", "pad-after", "max-pause", "duration", "fps"):

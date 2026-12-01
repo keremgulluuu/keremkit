@@ -62,6 +62,8 @@ A short question box (wrap-up, AskUserQuestion) gets this explanation in the mes
 | `design_import.preview` | first time a look is copied from an image | see `design-import.md` (HTML preview question) |
 | `library.preview_repair` | broken previews found by `previews.py scan` | see `previews.md` -> Repairing old previews (`never` = don't ask again) |
 | `design.preview` | after the first multi-scene plan | see `storyboard.md` (Always / Ask each time / Never -> `always` / `ask` / `off`) |
+| `design.ai_check` | never asked (default `warn`) | `off` when the user wants the glyph / layout warnings gone (`design-review.md` 2) |
+| `verification.screenshots` | never asked (default `on_request` = Claude looks at no picture) | `free` only when the user says for good that Claude may look (`verification.md`) |
 | `design.plan` | default `big` - never asked; changed when the user says so ("don't ask, just build" -> `off`; "always show me the plan" -> `always`) | `design-plan.md` |
 | `logos.confirm` | default `ask`; `off` when the user says logos may be added without asking | `assets.md` -> Logos |
 | `library.ask_parts` | default `ask`; `always` / `never` when the user says so | `library-save.md` -> 1b |

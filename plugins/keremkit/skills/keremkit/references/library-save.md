@@ -41,11 +41,11 @@ Propose good names without asking; adopt the user's corrections.
 1. **Shell, one call:** `ae_save_project()` first (path **P** - never saved: propose `<paths.projects>/<comp or topic name>.aep` and save there after an OK; `paths.projects` null -> ask once "Where do you keep your main projects?" and remember it), then `keremkit.py save-prep P <home>/library/_work/<Project>_work.aep --items <item folder>` - notes P, copies it, creates the item folder.
 2. **AE:** `project.open` the work copy - the returned context's `project.file` must be the copy (if it is P: stop).
 3. **AE:** `comp.info` of the `LIB_` comp (size, fps, duration for the meta).
-4. **Preview** from the work copy, before the reduce: `previews.md` (usually 2 AE calls).
+4. **Preview + finished still** from the work copy, before the reduce: `previews.md` (export JSON, then usually 3 AE calls). Every item ends with `preview.png` and `still.png`.
 5. **AE:** `project.reduce {comps: ["LIB_UI-008_GoldCounter"]}` (alone).
 6. **AE, one batch:** `font.list_used`, `footage.list_missing`, and `footage.replace` for external files copied into `<item>/sources/` (impossible -> `deps.footage` + tell the user).
 7. **AE:** `ae_save_project(path=<item folder>/item.aep)`, then `project.open P`.
-8. **Shell, one call:** `keremkit.py save-check <work> --items <item>/item.aep` - P unchanged and item.aep written. A failure -> the stop rules in SKILL.md (redo from step 2; P is safe).
+8. **Shell, one call:** `keremkit.py save-check <work> --items <item>/item.aep` - P unchanged and item.aep written. `TODO` lines (`LOGIC.md`, `still.png`) are done before the save is reported. A failure -> the stop rules in SKILL.md (redo from step 2; P is safe).
 
 A dialog ("second script while another script was running") can make a save silently not happen - step 8 catches it: `instance.dismiss_dialog`, check `ae_project_info`, save again.
 

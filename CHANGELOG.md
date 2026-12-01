@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.0] - 2026-12-01
+
+The HTML preview is one locked template with real pictures, every library item gets a finished still, and Claude looks at no picture unless the user asks.
+
+### Added
+- `storyboard.py`: the template is locked - a field, type or value outside it is an ERR; `verify FILE.html` tells the kit's page from a hand-made or edited one; `frames VIDEO --times` takes background frames; `image` layers take `item` (a library id, shown as its finished still) or `src`, with `w` or `h` (the other side follows).
+- `previews.py`: `still.png` for every library item - the state after all keyframe animations have ended (nested comps included), else after most of them, else the settled frame measured from the pictures; alpha kept, cropped, `still_*` fields in `meta.json`. `queue --export`, `still-time`, `still`, `stills`; `save-check` prints a TODO until it exists.
+- `keremkit.py preflight`: task `preview`; `TEMPLATE`, `LOOK forbidden / allowed` (from the user's own words; negated wishes never count) and `GOLDEN 6` lines.
+- `references/design-review.md`: designer pass, default-AI-look list, no flat shape in place of a real icon. `qc.py ae-postcheck`: FAIL `PLACEHOLDER_SHAPE` / `PLACEHOLDER_IMAGE`, WARN `AI_GLYPH` / `AI_LAYOUT` (preference `design.ai_check`).
+- `cutlist.py build --audio-only` (silence cut without a transcript); `transcript.py merge-wordless`.
+
+### Changed
+- `storyboard.py build` embeds every picture (scaled to its layer, a reused picture once) instead of `file:///` links that other devices and the preview pane cannot load; a missing picture, a web address, a video file or an image without a picture is an ERR. `--lang` defaults to the language preference.
+- `verification.md`: looking at pictures is forbidden by default; the four exceptions are listed. `verification.screenshots`: `on_request` / `free`.
+- `transcript.py accept` prints id, time and text of every accepted / rejected removal.
+
+### Fixed
+- Storyboard `box` / `circle` ignored `color` and were drawn white; `color` now works like `fill`.
+
 ## [2.5.0] - 2026-11-24
 
 Preview before building: a multi-scene AE design can be shown to the user as a cheap HTML storyboard first, instead of being built blind.

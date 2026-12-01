@@ -57,3 +57,7 @@ Report in one line: what changed and the new total duration.
 - Very tight cuts can clip word endings with fast speech; if the user says words sound cut off, raise `pad-after` by 0.03-0.05 s for that range or globally.
 - Do not cut music, SFX or screen recordings with this tool - only spoken inputs.
 - Long inputs: Whisper is the slow step; run it once and keep the JSON - every later cut change reuses it.
+
+## Without a transcript
+
+`cutlist.py build --media cam.mp4 --audio-only --preset normal -o cut.json` cuts silences from the audio alone (no words file): everything that sounds is kept, so retakes, coughs and noise stay in. Use it when the user only wants the gaps gone; the threshold is relative to the median level (`--rel-db`, `--noise-db`).

@@ -9,10 +9,16 @@
   sheet  FRAME.png ... -o preview.png [--times T ...] [--kind K] [--meta meta.json] [--thumb W]
                                              tile the frames over a dark backdrop into one preview, then check it
   check  IMAGE.png                           ok / blank for one image
-  queue  ID [ID ...] [--home H] [--ae-home PATH] [--map m.json]
-                                             one ae_render_frame call per item: ~12 probe times (alpha kept)
+  queue  ID [ID ...] [--home H] [--ae-home PATH] [--map m.json] [--export EXPORT.json]
+                                             one ae_render_frame call per item: ~12 probe times (alpha kept);
+                                             --export adds one call with the still times read from the keyframes
   auto   RUN                                 read the rendered frames: static / continuous -> preview done;
-                                             animated -> a 2nd call per item with 6 times in the motion; run again
+                                             animated -> a 2nd call per item with 6 times in the motion; run again.
+                                             Also writes <item>/still.png, the finished state (one picture, alpha kept)
+  still-time EXPORT.json --comp NAME         when are the comp's keyframe animations finished (all, else most of them)
+  still  ID FRAME.png [FRAME.png ...] [--times T ...]
+                                             write <item>/still.png by hand (the fullest frame wins; later ones first)
+  stills [--brief]                           which items have a still.png, only a preview tile, or nothing
   compare ID [ID ...] -o OUT.png [--home H] [--width W]
                                              several items' previews in one sharp image, numbered 1, 2, 3...
                                              with their ids - to show the user options in the chat
@@ -457,6 +463,10 @@ def cmd_queue(a):
     run = time.strftime("%Y%m%d-%H%M%S")
     root = os.path.abspath(os.path.join(home, "library", "_work", "previews", run))
     ae_home = (a.ae_home or home).replace("\\", "/")
+    export = None
+    if a.export:
+        with open(a.export, encoding="utf-8") as f:
+            export = json.load(f)
     state = {"root": root, "ae_root": f"{ae_home.rstrip('/')}/library/_work/previews/{run}", "items": {}}
     for iid in a.ids:
         hit = found.get(iid.upper())
@@ -470,12 +480,46 @@ def cmd_queue(a):
         times = sorted({snap(min((k + 0.5) * dur / n, dur - 1.0 / fps), fps) for k in range(n)})
         state["items"][meta["id"]] = {"comp": comp_map.get(iid.upper()) or meta.get("comp"), "fps": fps, "duration": dur,
                                       "folder": folder, "p": {"times": times}}
+        if export is not None:
+            try:
+                r = settle(export, meta.get("comp"))
+            except KeyError:
+                print(f"WARN\t{meta['id']}\tcomp '{meta.get('comp')}' is not in the export - still time from the pictures")
+                continue
+            c = r["candidates"]
+            print(f"KEYS\t{meta['id']}\t{r['keyed']} animated, "
+                  + (f"finished at {c[0][0]:g}s ({c[0][1]} of {r['keyed']}, {c[0][2]})" if c else "still time from the pictures"))
+            if c:
+                state["items"][meta["id"]]["s"] = {"times": [x[0] for x in c], "basis": [x[2] for x in c]}
     os.makedirs(root, exist_ok=True)
     with open(os.path.join(root, "state.json"), "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=1)
     print(f"RUN\t{root}")
-    print_calls(render_calls(state, "p"))
+    print_calls(render_calls(state, "p") + render_calls(state, "s"))
     print(f"NEXT\tafter the render: previews.py auto \"{root}\"")
+
+
+def make_still(iid, it, files, times, basis):
+    """Write the item's still once; files in order of preference."""
+    if it.get("still"):
+        return
+    meta = os.path.join(it["folder"], "meta.json")
+    i = pick_still(files)
+    size = write_still(files[i], it["folder"], meta, times[i], basis[i]) if i is not None else None
+    it["still"] = "ok" if size else "blank"
+    print(f"STILL\t{iid}\t" + (f"{size[0]}x{size[1]} at {times[i]:g}s ({basis[i]})" if size else "BLANK - no visible frame"))
+
+
+def keyed_still(state, iid, it):
+    """The frames rendered at the keyframe times, when there are any. -> False while they are still missing."""
+    s = it.get("s")
+    if not s or it.get("still"):
+        return True
+    files = frames_in(os.path.join(state["root"], iid, "s"))
+    if len(files) < len(s["times"]):
+        return False
+    make_still(iid, it, files, s["times"], ["keys-" + b for b in s["basis"]])
+    return True
 
 
 def cmd_auto(a):
@@ -484,6 +528,8 @@ def cmd_auto(a):
         state = json.load(f)
     pending, report = 0, {"ok": 0, "blank": 0, "missing": 0}
     for iid, it in state["items"].items():
+        if not keyed_still(state, iid, it):
+            print(f"WARN\t{iid}\tthe frames for the still (s/) are missing - run that call, then auto again")
         if it.get("done"):
             continue
         which = "a" if it.get("a") else "p"
@@ -521,6 +567,10 @@ def cmd_auto(a):
             use, use_times = [files[i] for i in idx], [times[i] for i in idx]
         else:
             kind, use, use_times = "animated", files[:6], times[:6]
+        if not it.get("s"):
+            order = [len(use) - 1] if kind == "animated" else sorted(
+                range(len(use)), key=lambda i: -fullness(use[i]))[:1] if kind == "continuous" else [0]
+            make_still(iid, it, [use[i] for i in order], [use_times[i] for i in order], [kind] * len(order))
         W, H, blank = build_sheet(use, prev)
         update_meta(meta, "preview.png", use_times, kind)
         it.update(done=True, kind=kind)
@@ -532,6 +582,283 @@ def cmd_auto(a):
     if pending:
         print_calls(render_calls(state, "a"))
         print(f"NEXT\tafter the render: previews.py auto \"{a.run}\" again")
+
+
+# ---------------------------------------------------------------- the finished still: one PNG of the settled state
+MAX_STILL_CANDIDATES = 3
+HIDDEN_AT_ZERO = {"ADBE Opacity", "ADBE Scale", "ADBE Vector Group Opacity", "ADBE Vector Scale", "ADBE Geometry2-0003",
+                  "ADBE Geometry2-0008"}
+ENDLESS = re.compile(r"loopOut|loopIn|wiggle\s*\(")
+
+
+def _same(a, b):
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(a - b) < 1e-6
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _hidden(match, v):
+    if match not in HIDDEN_AT_ZERO:
+        return False
+    v = v[:2] if isinstance(v, list) else [v]
+    return bool(v) and all(isinstance(x, (int, float)) and abs(x) <= 1 for x in v)
+
+
+def _props(node):
+    """Every keyed property inside a layer's property groups."""
+    if not isinstance(node, dict):
+        return
+    if node.get("keyframes"):
+        yield node
+    for q in node.get("properties") or []:
+        yield from _props(q)
+    for g in node.get("groups") or []:
+        yield from _props(g)
+
+
+def keyed_props(comps, cid, dur, offset=0.0, rate=1.0, window=None, seen=()):
+    """Keyed properties of a comp and everything nested in it, in the root comp's time.
+    -> [{"segs": [(start, end)], "keys": [(t, value)], "match", "window"}], number of endless ones (loopOut, wiggle)."""
+    out, endless = [], 0
+    window = window or (0.0, dur)
+
+    def root(t):
+        return offset + t * rate
+    for L in comps[cid].get("layers") or []:
+        if L.get("enabled", True) is False or L.get("hasVideo") is False:
+            continue
+        a, b = sorted((root(L.get("inPoint") or 0.0), root(L.get("outPoint") if L.get("outPoint") is not None else dur)))
+        win = (max(window[0], a), min(window[1], b))
+        if win[1] <= win[0]:
+            continue
+        for name, group in L.items():
+            if name == "audioGroup" or not isinstance(group, dict):
+                continue
+            for q in _props(group):
+                if q.get("expression") and ENDLESS.search(q["expression"]):
+                    endless += 1
+                    continue
+                ks = sorted(q["keyframes"], key=lambda k: k.get("time", 0))
+                segs = []
+                for k0, k1 in zip(ks, ks[1:]):
+                    if _same(k0.get("value"), k1.get("value")):
+                        continue
+                    t0, t1 = root(k0.get("time", 0)), root(k1.get("time", 0))
+                    segs.append((t1, t1) if k0.get("outInterpName") == "hold" else (t0, t1))
+                if segs:
+                    out.append({"segs": segs, "keys": [(root(k.get("time", 0)), k.get("value")) for k in ks],
+                                "match": q.get("matchName"), "window": win})
+        src, st = L.get("sourceId"), L.get("stretch")
+        st = 100 if st is None else st
+        if src in comps and src not in seen and not L.get("timeRemapEnabled") and st > 0:
+            p2, e2 = keyed_props(comps, src, comps[src].get("duration") or dur, root(L.get("startTime") or 0.0),
+                                 rate * st / 100.0, win, seen + (cid,))
+            out += p2
+            endless += e2
+    return out, endless
+
+
+def settle(export, comp):
+    """When the keyframe animations are finished. -> {"keyed", "endless", "candidates": [(time, at rest, "all"|"most")]}.
+
+    A property counts at time t when its layer is on screen, at least one of its moves has ended, it is not moving and it
+    does not rest at an invisible value (opacity / scale 0). The best stretch is the one where the most properties count;
+    of equally good ones the latest comes first (a build-up in steps ends there). An exit that is not visible in the keys
+    (slide or mask out) is found later by looking at how much of the frame is filled (pick_still)."""
+    comps = {i.get("id"): i for i in export.get("items") or [] if isinstance(i, dict) and i.get("type") == "CompItem"}
+    cid = next((c for c, v in comps.items() if v.get("name") == comp), None)
+    if cid is None:
+        raise KeyError(comp)
+    dur, fps = float(comps[cid].get("duration") or 0), float(comps[cid].get("frameRate") or 30)
+    props, endless = keyed_props(comps, cid, dur)
+    if not props:
+        return {"keyed": 0, "endless": endless, "candidates": []}
+    last = dur - 1.0 / fps
+    marks = {0.0, dur}
+    for q in props:
+        marks.update(q["window"])
+        for a, b in q["segs"]:
+            marks.update((a, b))
+    marks = sorted(m for m in marks if 0.0 <= m <= dur)
+    spans = []
+    for a, b in zip(marks, marks[1:]):
+        first = math.ceil(a * fps - 1e-6) / fps
+        if first > last + 1e-9 or first >= b - 1e-9:
+            continue                                       # no frame inside
+        t = (max(a, first) + b) / 2
+        count = rest = 0
+        for q in props:
+            if not q["window"][0] <= t < q["window"][1]:
+                continue
+            if any(x < t < y for x, y in q["segs"]) or not any(y <= t for _, y in q["segs"]):
+                continue
+            rest += 1
+            value = [v for k, v in q["keys"] if k <= t][-1]
+            count += not _hidden(q["match"], value)
+        if spans and spans[-1][2] == count and abs(spans[-1][1] - a) < 1e-9:
+            spans[-1][1] = b
+            spans[-1][3] = min(spans[-1][3], rest)
+        else:
+            spans.append([a, b, count, rest])
+    best = max((x[2] for x in spans), default=0)
+    if not best:
+        return {"keyed": len(props), "endless": endless, "candidates": []}
+    out = []
+    for a, b, count, rest in sorted((x for x in spans if x[2] * 2 >= best), key=lambda x: (-x[2], -x[0])):
+        t = math.ceil((a + min(0.1, (min(b, dur) - a) / 2)) * fps - 1e-6) / fps
+        if t >= b - 1e-9:
+            t = math.ceil(a * fps - 1e-6) / fps
+        out.append((round(max(0.0, min(t, last)), 4), count, "all" if rest == len(props) and not endless else "most"))
+    return {"keyed": len(props), "endless": endless, "candidates": out[:MAX_STILL_CANDIDATES]}
+
+
+def fullness(path, width=160):
+    """How much the frame shows: visible detail plus covered area (a number to compare frames of one item)."""
+    ff = ffmpeg()
+    r = subprocess.run([ff, "-v", "error", "-i", path, "-vf", f"scale={width}:-2:flags=area,format=rgba", "-frames:v", "1",
+                        "-f", "rawvideo", "-"], capture_output=True) if ff else None
+    if not r or r.returncode or not r.stdout:
+        return 0.0
+    b, prev, detail, alpha = r.stdout, 0.0, 0.0, 0
+    for i in range(0, len(b) - 3, 4):
+        y = (0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2] + 32) * b[i + 3] / 255.0
+        if (i // 4) % width:
+            detail += abs(y - prev)
+        prev = y
+        alpha += b[i + 3]
+    n = max(1, len(b) // 4)
+    return detail / n + alpha / n / 16.0
+
+
+def pick_still(files):
+    """First frame (best candidate first) that shows at least 60 % of what the fullest one shows. -> index or None."""
+    full = [0.0 if is_blank(f) else fullness(f) for f in files]
+    top = max(full, default=0.0)
+    if top <= 0:
+        return None
+    return next(i for i, v in enumerate(full) if v >= 0.6 * top)
+
+
+def alpha_box(path, floor=4):
+    """(size, [left, top, right, bottom] of the visible part) - None for the box when the frame is empty."""
+    ff = ffmpeg()
+    w, h = image_size(path)
+    r = subprocess.run([ff, "-v", "error", "-i", path, "-vf", "format=rgba,alphaextract,format=gray", "-frames:v", "1",
+                        "-f", "rawvideo", "-"], capture_output=True)
+    a = r.stdout
+    if r.returncode or len(a) < w * h:
+        return (w, h), [0, 0, w, h]
+    low = bytes(range(floor))
+    left, top, right, bottom = w, None, 0, 0
+    for y in range(h):
+        row = a[y * w:(y + 1) * w]
+        strip = row.lstrip(low)
+        if not strip:
+            continue
+        top = y if top is None else top
+        bottom = y + 1
+        left = min(left, w - len(strip))
+        right = max(right, len(row.rstrip(low)))
+    return (w, h), None if top is None else [left, top, right, bottom]
+
+
+def write_still(src, folder, meta_path, t=None, basis=None, pad=4):
+    """Crop the frame to its visible part -> <item>/still.png + still_* fields in meta.json. -> (w, h) or None (empty)."""
+    (w, h), box = alpha_box(src)
+    if box is None:
+        return None
+    box = [max(0, box[0] - pad), max(0, box[1] - pad), min(w, box[2] + pad), min(h, box[3] + pad)]
+    cw, ch = box[2] - box[0], box[3] - box[1]
+    out = os.path.join(folder, "still.png")
+    r = subprocess.run([ffmpeg(), "-y", "-v", "error", "-i", src, "-vf", f"format=rgba,crop={cw}:{ch}:{box[0]}:{box[1]}",
+                        "-frames:v", "1", out], capture_output=True, text=True)
+    if r.returncode or not os.path.isfile(out):
+        sys.exit("ERROR: ffmpeg failed: " + (r.stderr.strip().splitlines() or ["?"])[-1])
+    try:
+        with open(meta_path, encoding="utf-8") as f:
+            meta = json.load(f)
+        meta.update(still="still.png", still_time=t, still_basis=basis, still_size=[cw, ch], still_box=box)
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=1)
+    except (OSError, ValueError) as e:
+        print(f"WARN\tmeta.json not updated: {e}")
+    return cw, ch
+
+
+def preview_tile(meta, path):
+    """Where the settled frame sits inside preview.png ([x, y, w, h]) - None when the layout is not known."""
+    n, size = len(meta.get("preview_times") or []), meta.get("size") or []
+    if not n or len(size) != 2 or not meta.get("preview_kind"):
+        return None
+    try:
+        W, H = png_size(path)
+    except (OSError, ValueError):
+        return None
+    if n == 1:
+        return [0, 0, W, H]
+    cols = n if (size[1] > size[0] and n <= 6) else math.ceil(math.sqrt(n))
+    rows = math.ceil(n / cols)
+    if W % cols or H % rows:
+        return None
+    i = n - 1 if meta["preview_kind"] == "animated" else n // 2
+    tw, th, gap = W // cols, H // rows, 4
+    return [(i % cols) * tw + gap, (i // cols) * th + gap, tw - 2 * gap, th - 2 * gap]
+
+
+def still_of(folder, meta):
+    """The item's finished picture: its still.png, else the settled tile of its preview, else None."""
+    p = os.path.join(folder, meta.get("still") or "still.png")
+    if os.path.isfile(p) and os.path.getsize(p) > 0:
+        return {"path": p, "basis": meta.get("still_basis") or "still"}
+    prev = os.path.join(folder, meta.get("preview") or "preview.png")
+    crop = preview_tile(meta, prev) if os.path.isfile(prev) and not is_blank(prev) else None
+    return {"path": prev, "crop": crop, "basis": "preview"} if crop else None
+
+
+def cmd_still_time(a):
+    try:
+        with open(a.export, encoding="utf-8") as f:
+            r = settle(json.load(f), a.comp)
+    except KeyError:
+        sys.exit(f"ERROR: comp '{a.comp}' not found")
+    print(f"KEYED\t{r['keyed']} animated propert{'y' if r['keyed'] == 1 else 'ies'}, {r['endless']} endless (loop / wiggle)")
+    for t, n, basis in r["candidates"]:
+        print(f"STILL\t{t:g}s\t{n} of {r['keyed']} finished\t{basis}")
+    if not r["candidates"]:
+        print("NOTE\tno keyframes to read (text animators and expressions are not in the export) - "
+              "previews.py auto finds the settled frame from the pictures")
+
+
+def cmd_still(a):
+    if not ffmpeg():
+        sys.exit("ERROR: ffmpeg not found")
+    hit = next(((f, m) for f, m in items(home_dir(a.home)) if str(m.get("id", "")).upper() == a.id.upper()), None)
+    if not hit:
+        sys.exit(f"ERROR: item not found: {a.id}")
+    if a.times and len(a.times) != len(a.frames):
+        sys.exit(f"ERROR: {len(a.frames)} frames but {len(a.times)} times")
+    for f in a.frames:
+        if not os.path.isfile(f):
+            sys.exit(f"ERROR: frame not found: {f}")
+    i = pick_still(a.frames)
+    size = write_still(a.frames[i], hit[0], os.path.join(hit[0], "meta.json"), a.times[i] if a.times else None,
+                       "manual") if i is not None else None
+    if not size:
+        sys.exit(f"BLANK\t{a.id}\tevery frame is empty")
+    print(f"OK\t{a.id}\tstill.png {size[0]}x{size[1]}")
+
+
+def cmd_stills(a):
+    count = {"still": 0, "preview": 0, "none": 0}
+    for folder, meta in items(home_dir(a.home)):
+        st = still_of(folder, meta)
+        k = "none" if not st else "preview" if st["basis"] == "preview" else "still"
+        count[k] += 1
+        if k != "still" and not a.brief:
+            print(f"{'PREVIEW_ONLY' if k == 'preview' else 'NONE'}\t{meta.get('id', os.path.basename(folder))}")
+    print("SUMMARY\tstill=%d preview_only=%d none=%d" % (count["still"], count["preview"], count["none"]))
 
 
 # 5x7 bitmap font: labels without depending on system fonts
@@ -668,6 +995,18 @@ def main(argv=None):
     q.add_argument("--ae-home", help="the KeremKit folder as After Effects sees it, when the tools run elsewhere (e.g. C:/Users/me/Documents/KeremKit)")
     q.add_argument("--map", help='JSON {"ID": comp name or id} - e.g. a TMP_ comp with content under a glass item')
     q.add_argument("--probes", type=int, default=PROBES)
+    q.add_argument("--export", help="ae_project_export_json file: read the finished moment from the keyframes")
+    stt = sp.add_parser("still-time")
+    stt.add_argument("export")
+    stt.add_argument("--comp", required=True)
+    sti = sp.add_parser("still")
+    sti.add_argument("id")
+    sti.add_argument("frames", nargs="+")
+    sti.add_argument("--times", type=float, nargs="+")
+    sti.add_argument("--home")
+    stl = sp.add_parser("stills")
+    stl.add_argument("--home")
+    stl.add_argument("--brief", action="store_true")
     au = sp.add_parser("auto")
     au.add_argument("run", help="the RUN folder printed by queue")
     m = sp.add_parser("compare")
@@ -678,7 +1017,8 @@ def main(argv=None):
     c = sp.add_parser("check")
     c.add_argument("image")
     a = ap.parse_args(argv)
-    {"scan": cmd_scan, "probe-times": cmd_probe_times, "pick": cmd_pick, "sheet": cmd_sheet, "check": cmd_check, "compare": cmd_compare, "queue": cmd_queue, "auto": cmd_auto}[a.cmd](a)
+    {"scan": cmd_scan, "probe-times": cmd_probe_times, "pick": cmd_pick, "sheet": cmd_sheet, "check": cmd_check, "compare": cmd_compare, "queue": cmd_queue, "auto": cmd_auto,
+     "still-time": cmd_still_time, "still": cmd_still, "stills": cmd_stills}[a.cmd](a)
 
 
 if __name__ == "__main__":
